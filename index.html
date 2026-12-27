@@ -19,46 +19,37 @@ button:disabled{opacity:.4}
 .pick input{position:absolute;opacity:0;width:1px;height:1px}
 #stage{flex:1;position:relative;min-height:140px}
 #map{position:absolute;inset:0;background:var(--ink)}
-#start{position:absolute;inset:0;z-index:1000;background:var(--ink);overflow:auto;padding:24px 20px}
-#start .big{font-size:48px;line-height:1;color:var(--text)}
-#start p,#start li{color:var(--mute);max-width:34em}
+#start{position:absolute;left:10px;right:10px;bottom:22px;z-index:1000;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;max-width:440px;margin:auto;max-height:80%;overflow:auto}
+#start p.big{font-size:34px;line-height:1.05;color:var(--text)}
+#start p{margin:8px 0 12px;color:var(--mute)}
+#start .pick{display:block;text-align:center}
+details{margin-top:10px;font-size:13px;color:var(--mute)}
+#tag{position:absolute;left:10px;top:10px;z-index:1000;background:var(--panel);border-radius:4px;padding:4px 8px;font-size:13px}
 #dash{padding:8px 14px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-#stats{display:flex;justify-content:space-between;gap:8px}
-#stats b{display:block;font:700 26px 'Barlow Condensed','Arial Narrow',sans-serif}
-#stats span,#info,#msg{color:var(--mute);font-size:13px}
-#months{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin:8px 0}
-#months button{padding:0;border:0;background:none;height:62px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:12px;color:var(--mute)}
-#months i{width:100%;background:var(--line);min-height:2px}
-#months .has i{background:#8a6a1f}
-#months [aria-pressed=true]{color:var(--text)}
-#months [aria-pressed=true] i{background:var(--route)}
+#msg,#info{color:var(--mute);font-size:13px}
+#msg:empty{display:none}
 #when{font-size:20px}
 .row{display:flex;gap:8px;align-items:center;margin-top:6px}
 input[type=range]{flex:1;min-width:0;height:32px;accent-color:var(--route)}
-label.chk{display:flex;gap:6px;align-items:center;font-size:13px;flex:1}
+#make{flex:1}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;width:min(92vw,360px);text-align:center}
 dialog canvas,dialog video{width:100%;max-height:62vh;object-fit:contain;background:var(--ink)}
 [hidden]{display:none!important}
 </style></head><body>
 <header><h1>Year in Tracks</h1>
 <select id="year" aria-label="Year" hidden></select>
-<label class="pick">Open files<input id="file" type="file" accept=".json,application/json" multiple></label></header>
+<label class="pick" id="again" hidden>Open files<input id="file" type="file" accept=".json,application/json" multiple></label></header>
 <div id="stage"><div id="map"></div>
-<div id="start"><p class="big">Your 2026,<br>road by road.</p>
-<p>Open your Google Maps Timeline export to see the year on a map and save it as a video.</p>
-<ul><li>Android: Settings → Location → Location services → Timeline → Export Timeline data</li>
-<li>iPhone: Google Maps → your picture → Settings → Personal content → Export Timeline data</li></ul>
-<p>Have several exports? Select them all and they are combined.</p>
-<p>Your file is read on this device and is not uploaded. Map images come from Esri, which can see which areas you view.</p></div></div>
+<div id="tag">Example journey</div>
+<div id="start"><p class="big">See where 2026 took you</p>
+<p>Turn your Google Maps Timeline into a travel map and video, like the example behind.</p>
+<label class="pick primary">Open my Timeline file<input id="first" type="file" accept=".json,application/json" multiple></label>
+<details><summary>How to get the file</summary><p>Android: Settings → Location → Location services → Timeline → Export Timeline data.<br>iPhone: Google Maps → your picture → Settings → Personal content → Export Timeline data.<br>Your file is read on this device and is not uploaded.</p></details></div></div>
 <section id="dash">
-<div id="msg" role="status">No file opened yet.</div>
-<div id="data" hidden>
-<div id="stats"></div>
-<div id="months"></div>
-<div id="when"></div><div id="info"></div>
-<div class="row"><button id="play">Play</button><input id="s" type="range" min="0" aria-label="Move through trips by date"></div>
-<div class="row"><label class="chk"><input type="checkbox" id="hide" checked>Trim 300 m off trip ends in video</label><button id="make" class="primary">Make video</button></div>
-</div></section>
+<div id="msg" role="status"></div>
+<div id="data" hidden><div id="when"></div><div id="info"></div>
+<div class="row"><button id="play">Play</button><input id="s" type="range" min="0" aria-label="Move through trips by date"></div></div>
+<div class="row"><select id="style" aria-label="Map style"><option value="white">White map</option><option value="streets">Streets map</option><option value="dark">Dark map</option><option value="satellite">Satellite</option></select><button id="make" class="primary" hidden>Make video</button></div></section>
 <dialog id="dlg"><canvas id="cv" width="1080" height="1920"></canvas><video id="vid" controls playsinline hidden></video>
 <p id="vmsg" role="status"></p><div class="row" style="justify-content:center"><a id="save" class="pick primary" hidden>Download</a><button id="share" hidden>Share</button><button id="close">Close</button></div></dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -126,45 +117,43 @@ const days=list=>new Set(list.map(t=>new Date(t[0][2]).toDateString())).size;
 const xy=t=>t.map(p=>[p[0],p[1]]);
 function stop(){clearInterval(timer);timer=0;$('play').textContent='Play'}
 
+const STYLES={
+ white:{layers:['Canvas/World_Light_Gray_Base','Canvas/World_Light_Gray_Reference'],zoom:16,route:'#d9480f',now:'#111416',text:'#111416',edge:'#ffffff',bg:'#eceae6'},
+ streets:{layers:['World_Street_Map'],zoom:19,route:'#c2185b',now:'#111416',text:'#111416',edge:'#ffffff',bg:'#eceae6'},
+ dark:{layers:['Canvas/World_Dark_Gray_Base','Canvas/World_Dark_Gray_Reference'],zoom:16,route:'#ffb000',now:'#ffffff',text:'#eef0ea',edge:'#111416',bg:'#111416'},
+ satellite:{layers:['World_Imagery','Reference/World_Boundaries_and_Places'],zoom:19,route:'#ffb000',now:'#ffffff',text:'#ffffff',edge:'#111416',bg:'#111416'}};
+const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
+const look=()=>STYLES[$('style').value];
+let base,demo,demoTimer;
+function setStyle(){
+ if(!map)return;base.clearLayers();
+ for(const n of look().layers)L.tileLayer(ESRI+n+'/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:look().zoom,crossOrigin:true,attribution:'Tiles © Esri'}).addTo(base);
+ if(lines.length){lines.forEach(l=>l.setStyle({color:look().route}));if(+$('s').value<T.length-1)show()}
+ if(demo)demo.setStyle({color:look().route})}
 function setupMap(){
- map=L.map('map',{preferCanvas:true,zoomControl:false}).setView([20,78],4);
- const esri=(n,z)=>L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/'+n+'/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:z,crossOrigin:true,attribution:'Tiles © Esri'});
- const dark=esri('Canvas/World_Dark_Gray_Base',16).addTo(map);
- L.control.layers({Dark:dark,Streets:esri('World_Street_Map',19),Satellite:esri('World_Imagery',19)}).addTo(map)}
-
+ map=L.map('map',{preferCanvas:true,zoomControl:false});base=L.layerGroup().addTo(map);
+ /* sample route for the front page */
+ const stops=[[11.87,75.37],[11.75,75.49],[11.45,75.69],[11.26,75.78],[10.78,75.92],[10.52,76.21],[10.11,76.35],[9.98,76.28],[9.50,76.34],[8.89,76.61],[8.52,76.94]];
+ map.fitBounds(stops,{paddingTopLeft:[20,20],paddingBottomRight:[20,260]});setStyle();
+ demo=L.polyline([],{color:look().route,weight:5}).addTo(map);let n=0;
+ demoTimer=setInterval(()=>{n=(n+1)%240;const u=Math.min(n/200,1)*(stops.length-1),i=Math.floor(u),f=u-i,a=stops[i],b=stops[Math.min(i+1,stops.length-1)];
+  demo.setLatLngs(stops.slice(0,i+1).concat([[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]]))},30)}
 function pickYear(){
- stop();year=+$('year').value;month=-1;
- const mine=all.filter(t=>new Date(t[0][2]).getFullYear()===year);
- const per=M.map((_,m)=>mine.filter(t=>new Date(t[0][2]).getMonth()===m).reduce((s,t)=>s+len(t),0));
- const max=Math.max(...per,1);
- $('months').innerHTML='';
- M.forEach((name,m)=>{const b=document.createElement('button');b.disabled=!per[m];b.className=per[m]?'has':'';
-  b.title=per[m]?`${name}: ${num(per[m])} km`:`${name}: no trips in these files`;b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',false);
-  b.innerHTML=`<i style="height:${per[m]/max*44}px"></i>${name[0]}`;
-  b.onclick=()=>{month=month===m?-1:m;pickRange()};$('months').append(b)});
- pickRange()}
-
-function pickRange(){
- stop();
- [...$('months').children].forEach((b,m)=>b.setAttribute('aria-pressed',m===month));
- T=all.filter(t=>{const d=new Date(t[0][2]);return d.getFullYear()===year&&(month<0||d.getMonth()===month)});
- lines.forEach(l=>l.remove());lines=T.map(t=>L.polyline(xy(t),{color:'#ffb000',weight:3,opacity:.7}).addTo(map));
- const total=T.reduce((s,t)=>s+len(t),0),long=Math.max(...T.map(len));
- $('stats').innerHTML=[[num(total),'km travelled'],[num(T.length),'trips'],[days(T),'days moving'],[num(long),'km longest trip']].map(([v,k])=>`<div><b>${v}</b><span>${k}</span></div>`).join('');
- const have=new Set(all.filter(t=>new Date(t[0][2]).getFullYear()===year).map(t=>new Date(t[0][2]).getMonth()));
- $('msg').textContent=(month<0?`${year}: trips found in ${have.size} of 12 months`:`${M[month]} ${year}`)+'. Distances are estimates.';
- $('s').max=T.length-1;$('s').value=T.length-1;
- $('when').textContent=month<0?'All of '+year:M[month]+' '+year;$('info').textContent='Drag the slider to replay trip by trip.';
+ stop();year=+$('year').value;
+ T=all.filter(t=>new Date(t[0][2]).getFullYear()===year);
+ lines.forEach(l=>l.remove());lines=T.map(t=>L.polyline(xy(t),{color:look().route,weight:3,opacity:.75}).addTo(map));
+ $('s').max=T.length-1;$('s').value=T.length-1;$('msg').textContent='';
+ $('when').textContent='All of '+year;$('info').textContent=`About ${num(T.reduce((s,t)=>s+len(t),0))} km`;
  map.invalidateSize();map.fitBounds(L.featureGroup(lines).getBounds(),{padding:[24,24],maxZoom:15})}
 
 function show(follow){
  const n=+$('s').value;
- lines.forEach((l,i)=>{if(i>n)l.remove();else{l.addTo(map);l.setStyle(i===n?{color:'#fff',weight:5,opacity:1}:{color:'#ffb000',weight:3,opacity:.6})}});
+ lines.forEach((l,i)=>{if(i>n)l.remove();else{l.addTo(map);l.setStyle(i===n?{color:look().now,weight:5,opacity:1}:{color:look().route,weight:3,opacity:.65})}});
  lines[n].bringToFront();
  if(follow)map.fitBounds(lines[n].getBounds(),{padding:[40,40],maxZoom:14});
  $('when').textContent=fmt(T[n][0][2]);$('info').textContent=`Trip ${n+1} of ${T.length}, about ${len(T[n]).toFixed(1)} km`}
 
-$('file').onchange=async e=>{
+const open=async e=>{
  const files=[...e.target.files];if(!files.length)return;stop();$('msg').textContent='Reading…';
  const docs=[],bad=[];
  for(const f of files){try{docs.push(JSON.parse(await f.text()))}catch{bad.push(f.name)}}
@@ -172,12 +161,15 @@ $('file').onchange=async e=>{
  let found=[];try{found=build(docs)}catch{}
  if(!found.length){$('msg').textContent='No trips found. Choose the Timeline export from your phone.';return}
  if(!window.L){$('msg').textContent='The map library did not load. Check your internet and reload.';return}
- all=found;$('start').hidden=true;$('data').hidden=false;if(!map)setupMap();
+ all=found;clearInterval(demoTimer);if(demo){demo.remove();demo=null}
+ $('start').hidden=$('tag').hidden=true;$('data').hidden=$('again').hidden=$('make').hidden=false;
  const years=[...new Set(all.map(t=>new Date(t[0][2]).getFullYear()))].sort((a,b)=>b-a);
  $('year').innerHTML=years.map(y=>`<option>${y}</option>`).join('');$('year').hidden=false;
  $('year').value=years.includes(2026)?2026:years[0];
  pickYear();if(bad.length)$('msg').textContent+=' Could not read: '+bad.join(', ')};
-$('year').onchange=pickYear;
+$('file').onchange=$('first').onchange=open;
+$('year').onchange=pickYear;$('style').onchange=setStyle;
+if(window.L)setupMap();else $('msg').textContent='The map could not load. Check your internet and reload.';
 $('s').oninput=()=>{stop();show(true)};
 $('play').onclick=()=>{if(timer)return stop();if(+$('s').value===+$('s').max)$('s').value=0;
  map.fitBounds(L.featureGroup(lines).getBounds(),{padding:[24,24],maxZoom:15});show();$('play').textContent='Pause';
@@ -190,13 +182,6 @@ function camera(trips){
  let a=1,b=1,c=0,d=0;for(const t of trips)for(const p of t.m){a=Math.min(a,p[0]);b=Math.min(b,p[1]);c=Math.max(c,p[0]);d=Math.max(d,p[1])}
  const z=Math.min(15,Math.log2(Math.min(440/((c-a)*256||1e-9),600/((d-b)*256||1e-9))));
  return{x:(a+c)/2,y:(b+d)/2,z}}
-function trim(t){ /* cut 300 m off both ends, even on two-point trips */
- if(!$('hide').checked)return t;
- const total=len(t);if(total<=.6)return[];
- const along=d=>{for(let i=1;i<t.length;i++){const a=t[i-1],b=t[i],l=km(a,b);
-  if(d<=l){const u=l?d/l:0;return[a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u]}d-=l}return t[t.length-1]};
- let run=0;const mid=t.filter((p,i)=>{if(i)run+=km(t[i-1],p);return run>.3&&run<total-.3&&km(p,t[0])>.3&&km(p,t[t.length-1])>.3});
- return[along(.3),...mid,along(total-.3)]}
 const tiles=new Map();
 function tilesFor(c){
  const z=Math.max(0,Math.min(16,Math.floor(c.z))),n=2**z,size=256*2**(c.z-z),out=[];
@@ -207,16 +192,16 @@ function tilesFor(c){
 const loadTile=key=>new Promise(res=>{const i=new Image();i.crossOrigin='anonymous';
  const done=ok=>{clearTimeout(to);tiles.set(key,ok?i:null);res()},to=setTimeout(done,8000,false);
  i.onload=()=>done(true);i.onerror=()=>done(false);
- i.src='https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/'+key});
+ i.src=ESRI+key});
 
 function plan(){
- const list=T.map(t=>({m:trim(t).map(merc),km:len(t),month:new Date(t[0][2]).getMonth()}));
+ const list=T.map(t=>({m:t.map(merc),km:len(t),month:new Date(t[0][2]).getMonth()}));
  list.forEach(t=>{if(t.m.length<2)t.m=[]});
  if(!list.some(t=>t.m.length))return null;
  const groups=[];for(const t of list){let g=groups[groups.length-1];if(!g||g.month!==t.month)groups.push(g={month:t.month,trips:[]});g.trips.push(t)}
  const whole=camera(list),each=Math.max(1.8,Math.min(5,24/groups.length));
  let at=2;for(const g of groups){g.from=at;at+=each;g.to=at;g.cam=g.trips.some(t=>t.m.length)?camera(g.trips):whole}
- return{list,groups,whole,end:at,length:at+4}}
+ return{list,groups,whole,end:at,length:at+4,look:look()}}
 const ease=u=>u<.5?2*u*u:1-2*(1-u)*(1-u),clamp=u=>Math.max(0,Math.min(1,u));
 const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u});
 function camAt(P,s){
@@ -228,8 +213,8 @@ function camAt(P,s){
 
 function draw(ctx,P,s){
  const c=camAt(P,s),k=256*2**c.z;
- ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#111416';ctx.fillRect(0,0,W,H);
- for(const t of tilesFor(c)){const i=tiles.get(t.key);if(i)ctx.drawImage(i,t.x,t.y,t.size+.5,t.size+.5)}
+ ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle=P.look.bg;ctx.fillRect(0,0,W,H);
+ for(const n of P.look.layers)for(const t of tilesFor(c)){const i=tiles.get(n+'/MapServer/tile/'+t.key);if(i)ctx.drawImage(i,t.x,t.y,t.size+.5,t.size+.5)}
  const at=p=>[(p[0]-c.x)*k+W/2,(p[1]-c.y)*k+H/2];
  const stroke=(m,u,color,w)=>{ctx.beginPath();const n=(m.length-1)*u,f=Math.floor(n);let q=at(m[0]);ctx.moveTo(...q);
   for(let i=1;i<=f;i++){q=at(m[i]);ctx.lineTo(...q)}
@@ -240,17 +225,17 @@ function draw(ctx,P,s){
   const u=clamp((s-g.from)/(g.to-g.from))*g.trips.length;
   g.trips.forEach((t,i)=>{const v=clamp(u-i);if(!v)return;
    dist+=t.km*v;count++;if(!t.m.length)return;
-   stroke(t.m,v,'rgba(255,176,0,.75)',2.5);
-   if(v<1){stroke(t.m,v,'rgba(255,176,0,.3)',11);head=stroke(t.m,v,'#fff',3.5)}});
+   stroke(t.m,v,P.look.route,3);
+   if(v<1){stroke(t.m,v,P.look.edge,8);head=stroke(t.m,v,P.look.now,4)}});
   if(s>=g.from&&s<P.end)label=M[g.month].toUpperCase()}
- if(head){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(...head,6,0,7);ctx.fill()}
- const text=(str,y,size,color='#eef0ea')=>{ctx.font=`700 ${size}px 'Barlow Condensed','Arial Narrow',sans-serif`;ctx.textAlign='center';
-  ctx.lineWidth=5;ctx.strokeStyle='#111416';ctx.strokeText(str,W/2,y);ctx.fillStyle=color;ctx.fillText(str,W/2,y)};
- if(s<2){text('MY '+(month<0?year:M[month].toUpperCase()+' '+year),100,64);text('IN TRACKS',160,64,'#ffb000')}
- else if(s<P.end){text(label,110,84);text(String(year),148,28,'#98a3a6')}
- else{text((month<0?'':M[month].toUpperCase()+' ')+year,110,72);text(`${count} trips on ${days(T)} days`,150,28,'#98a3a6')}
- if(s>=2){text(num(dist)+' km',872,78,'#ffb000')}
- ctx.font='13px sans-serif';ctx.textAlign='right';ctx.fillStyle='#98a3a6';ctx.fillText('Tiles © Esri',W-10,H-10)}
+ if(head){ctx.fillStyle=P.look.now;ctx.beginPath();ctx.arc(...head,6,0,7);ctx.fill()}
+ const text=(str,y,size,color=P.look.text)=>{ctx.font=`700 ${size}px 'Barlow Condensed','Arial Narrow',sans-serif`;ctx.textAlign='center';
+  ctx.lineWidth=5;ctx.strokeStyle=P.look.edge;ctx.strokeText(str,W/2,y);ctx.fillStyle=color;ctx.fillText(str,W/2,y)};
+ if(s<2){text('MY '+(month<0?year:M[month].toUpperCase()+' '+year),100,64);text('IN TRACKS',160,64,P.look.route)}
+ else if(s<P.end){text(label,110,84);text(String(year),148,28)}
+ else{text((month<0?'':M[month].toUpperCase()+' ')+year,110,72);text(`${count} trips on ${days(T)} days`,150,28)}
+ if(s>=2){text(num(dist)+' km',872,78,P.look.route)}
+ ctx.font='13px sans-serif';ctx.textAlign='right';ctx.fillStyle=P.look.text;ctx.fillText('Tiles © Esri',W-10,H-10)}
 
 let job=0,url='',rec;
 $('make').onclick=async()=>{
@@ -259,9 +244,9 @@ $('make').onclick=async()=>{
  $('vid').hidden=$('save').hidden=$('share').hidden=true;cv.hidden=false;$('dlg').showModal();
  const say=t=>$('vmsg').textContent=t;
  if(!type)return say('This browser cannot record video. Try the latest Chrome or Safari.');
- const P=plan();if(!P)return say('Nothing is left after trimming. Untick the trim box and try again.');
+ const P=plan();if(!P)return say('There is no route to record.');
  say('Loading map…');
- const keys=new Set();for(let s=0;s<=P.length;s+=1/30)for(const t of tilesFor(camAt(P,s)))keys.add(t.key);
+ const keys=new Set();for(let s=0;s<=P.length;s+=1/30)for(const t of tilesFor(camAt(P,s)))for(const n of P.look.layers)keys.add(n+'/MapServer/tile/'+t.key);
  const need=[...keys].filter(k=>!tiles.get(k));
  for(let i=0;i<need.length;i+=12){await Promise.all(need.slice(i,i+12).map(loadTile));if(mine!==job)return;say(`Loading map… ${Math.round(Math.min(1,(i+12)/need.length)*100)}%`)}
  const missing=[...keys].filter(k=>!tiles.get(k)).length;
