@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Year in Tracks: your 2026 journey on a map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap">
+<style>
+:root{--ink:#111416;--panel:#191e21;--line:#323a3f;--text:#eef0ea;--mute:#98a3a6;--route:#ffb000}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--ink);color:var(--text);font:15px/1.4 Barlow,system-ui,sans-serif}
+h1,.big,#when{font-family:'Barlow Condensed','Arial Narrow',sans-serif;font-weight:700;margin:0;font-variant-numeric:tabular-nums}
+header{display:flex;gap:10px;align-items:center;padding:calc(8px + env(safe-area-inset-top)) 14px 8px}
+h1{font-size:22px;flex:1;white-space:nowrap}
+button,select,.pick{font:600 15px Barlow,system-ui,sans-serif;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 12px;cursor:pointer}
+.primary{background:var(--route);border-color:var(--route);color:#17120a}
+button:disabled{opacity:.4}
+:focus-visible,.pick:focus-within{outline:2px solid var(--route);outline-offset:2px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+#stage{flex:1;position:relative;min-height:140px}
+#map{position:absolute;inset:0;background:var(--ink)}
+#start{position:absolute;inset:0;z-index:1000;background:var(--ink);overflow:auto;padding:24px 20px}
+#start .big{font-size:48px;line-height:1;color:var(--text)}
+#start p,#start li{color:var(--mute);max-width:34em}
+#dash{padding:8px 14px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+#stats{display:flex;justify-content:space-between;gap:8px}
+#stats b{display:block;font:700 26px 'Barlow Condensed','Arial Narrow',sans-serif}
+#stats span,#info,#msg{color:var(--mute);font-size:13px}
+#months{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin:8px 0}
+#months button{padding:0;border:0;background:none;height:62px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:12px;color:var(--mute)}
+#months i{width:100%;background:var(--line);min-height:2px}
+#months .has i{background:#8a6a1f}
+#months [aria-pressed=true]{color:var(--text)}
+#months [aria-pressed=true] i{background:var(--route)}
+#when{font-size:20px}
+.row{display:flex;gap:8px;align-items:center;margin-top:6px}
+input[type=range]{flex:1;min-width:0;height:32px;accent-color:var(--route)}
+label.chk{display:flex;gap:6px;align-items:center;font-size:13px;flex:1}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;width:min(92vw,360px);text-align:center}
+dialog canvas,dialog video{width:100%;max-height:62vh;object-fit:contain;background:var(--ink)}
+[hidden]{display:none!important}
+</style></head><body>
+<header><h1>Year in Tracks</h1>
+<select id="year" aria-label="Year" hidden></select>
+<label class="pick">Open files<input id="file" type="file" accept=".json,application/json" multiple></label></header>
+<div id="stage"><div id="map"></div>
+<div id="start"><p class="big">Your 2026,<br>road by road.</p>
+<p>Open your Google Maps Timeline export to see the year on a map and save it as a video.</p>
+<ul><li>Android: Settings → Location → Location services → Timeline → Export Timeline data</li>
+<li>iPhone: Google Maps → your picture → Settings → Personal content → Export Timeline data</li></ul>
+<p>Have several exports? Select them all and they are combined.</p>
+<p>Your file is read on this device and is not uploaded. Map images come from Esri, which can see which areas you view.</p></div></div>
+<section id="dash">
+<div id="msg" role="status">No file opened yet.</div>
+<div id="data" hidden>
+<div id="stats"></div>
+<div id="months"></div>
+<div id="when"></div><div id="info"></div>
+<div class="row"><button id="play">Play</button><input id="s" type="range" min="0" aria-label="Move through trips by date"></div>
+<div class="row"><label class="chk"><input type="checkbox" id="hide" checked>Trim 300 m off trip ends in video</label><button id="make" class="primary">Make video</button></div>
+</div></section>
+<dialog id="dlg"><canvas id="cv" width="1080" height="1920"></canvas><video id="vid" controls playsinline hidden></video>
+<p id="vmsg" role="status"></p><div class="row" style="justify-content:center"><a id="save" class="pick primary" hidden>Download</a><button id="share" hidden>Share</button><button id="close">Close</button></div></dialog>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const ll=v=>{if(v&&v.latLng)v=v.latLng;const m=String(v||'').match(/(-?\d+(?:\.\d+)?)[^\d-]+(-?\d+(?:\.\d+)?)/);return m?[+m[1],+m[2]]:null};
+const km=(a,b)=>{let o=Math.abs(a[1]-b[1]);if(o>180)o=360-o;return Math.hypot((a[0]-b[0])*111.2,o*111.2*Math.cos((a[0]+b[0])*Math.PI/360))};
+const len=t=>t.reduce((s,p,i)=>i?s+km(t[i-1],p):0,0);
+const pt=(v,t,acc)=>{const c=ll(v),ms=Date.parse(t);return c&&ms?[c[0],c[1],ms,acc||0]:null};
+const byTime=(a,b)=>a[2]-b[2];
+
+/* ---------- reading exports ---------- */
+function movement(P){
+ P.sort(byTime);P=P.filter((p,i)=>!i||p[2]!==P[i-1][2]);
+ const C=[];
+ P.forEach((p,i)=>{const q=C[C.length-1],n=P[i+1];
+  if(q){const d=km(q,p),h=Math.max((p[2]-q[2])/36e5,1/120);if(d>1&&d/h>1000)return;if(n&&d>1.5&&km(q,n)<.3*d)return}
+  C.push(p)});
+ const T=[];let cur=[],anchor=C[0],last=C[0];
+ const end=()=>{if(cur.length)T.push(cur);cur=[]};
+ for(const p of C.slice(1)){
+  if(p[2]-last[2]>18e5){end();anchor=last=p;continue}
+  if(km(anchor,p)>Math.max(.35,p[3]/500)){if(!cur.length)cur=[last];cur.push(p);anchor=p}
+  else if(p[2]-anchor[2]>15e5)end();
+  last=p}
+ end();
+ return T.filter(t=>t.some(p=>km(t[0],p)>1))}
+
+function build(docs){
+ const path=[],raw=[],acts=[];
+ for(const d of docs){
+  for(const s of (Array.isArray(d)?d:d.semanticSegments||[])){
+   const t0=Date.parse(s.startTime);
+   for(const q of s.timelinePath||[]){
+    const t=q.time||(t0?new Date(t0+(+q.durationMinutesOffsetFromStartTime||0)*6e4).toISOString():0);
+    const p=pt(q.point,t);if(p)path.push(p)}
+   if(s.activity){const a=pt(s.activity.start,s.startTime),b=pt(s.activity.end,s.endTime);if(a&&b)acts.push([a,b])}
+  }
+  for(const r of d.rawSignals||[]){const q=r.position;if(q&&!(q.accuracyMeters>150)){const p=pt(q.LatLng,q.timestamp,q.accuracyMeters);if(p)raw.push(p)}}
+  for(const q of d.locations||[])if(!(q.accuracy>150)){const p=pt(q.latitudeE7/1e7+','+q.longitudeE7/1e7,q.timestamp||+q.timestampMs&&new Date(+q.timestampMs).toISOString(),q.accuracy);if(p)raw.push(p)}
+ }
+ path.sort(byTime);acts.sort((a,b)=>a[0][2]-b[0][2]);
+ const trips=[];let i=0,until=0;
+ const add=t=>{if(t.some(p=>km(t[0],p)>.3))trips.push(t)};
+ for(const [a,b] of acts){
+  if(a[2]<until-6e4)continue;            /* same trip from two exports */
+  until=b[2];
+  while(i<path.length&&path[i][2]<a[2])i++;
+  const t=[a];for(let j=i;j<path.length&&path[j][2]<=b[2];j++)t.push(path[j]);t.push(b);add(t)}
+ /* points not covered by a saved activity */
+ const spans=acts.map(([a,b])=>[a[2],b[2]]);
+ const free=list=>{let k=0;list.sort(byTime);return list.filter(p=>{while(k<spans.length&&spans[k][1]<p[2])k++;return !(k<spans.length&&spans[k][0]<=p[2])})};
+ const groups=new Map();
+ for(const p of free(path.concat(raw))){let lo=0,hi=spans.length;while(lo<hi){const m=lo+hi>>1;spans[m][0]<p[2]?lo=m+1:hi=m}
+  if(!groups.has(lo))groups.set(lo,[]);groups.get(lo).push(p)}
+ const extra=[...groups.values()].flatMap(movement);
+ return trips.concat(extra).sort((a,b)=>a[0][2]-b[0][2])}
+
+/* ---------- screen ---------- */
+let all=[],T=[],year,month=-1,map,lines=[],timer=0;
+const fmt=ms=>new Date(ms).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+const num=n=>Math.round(n).toLocaleString('en-IN');
+const days=list=>new Set(list.map(t=>new Date(t[0][2]).toDateString())).size;
+const xy=t=>t.map(p=>[p[0],p[1]]);
+function stop(){clearInterval(timer);timer=0;$('play').textContent='Play'}
+
+function setupMap(){
+ map=L.map('map',{preferCanvas:true,zoomControl:false}).setView([20,78],4);
+ const esri=(n,z)=>L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/'+n+'/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:z,crossOrigin:true,attribution:'Tiles © Esri'});
+ const dark=esri('Canvas/World_Dark_Gray_Base',16).addTo(map);
+ L.control.layers({Dark:dark,Streets:esri('World_Street_Map',19),Satellite:esri('World_Imagery',19)}).addTo(map)}
+
+function pickYear(){
+ stop();year=+$('year').value;month=-1;
+ const mine=all.filter(t=>new Date(t[0][2]).getFullYear()===year);
+ const per=M.map((_,m)=>mine.filter(t=>new Date(t[0][2]).getMonth()===m).reduce((s,t)=>s+len(t),0));
+ const max=Math.max(...per,1);
+ $('months').innerHTML='';
+ M.forEach((name,m)=>{const b=document.createElement('button');b.disabled=!per[m];b.className=per[m]?'has':'';
+  b.title=per[m]?`${name}: ${num(per[m])} km`:`${name}: no trips in these files`;b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',false);
+  b.innerHTML=`<i style="height:${per[m]/max*44}px"></i>${name[0]}`;
+  b.onclick=()=>{month=month===m?-1:m;pickRange()};$('months').append(b)});
+ pickRange()}
+
+function pickRange(){
+ stop();
+ [...$('months').children].forEach((b,m)=>b.setAttribute('aria-pressed',m===month));
+ T=all.filter(t=>{const d=new Date(t[0][2]);return d.getFullYear()===year&&(month<0||d.getMonth()===month)});
+ lines.forEach(l=>l.remove());lines=T.map(t=>L.polyline(xy(t),{color:'#ffb000',weight:3,opacity:.7}).addTo(map));
+ const total=T.reduce((s,t)=>s+len(t),0),long=Math.max(...T.map(len));
+ $('stats').innerHTML=[[num(total),'km travelled'],[num(T.length),'trips'],[days(T),'days moving'],[num(long),'km longest trip']].map(([v,k])=>`<div><b>${v}</b><span>${k}</span></div>`).join('');
+ const have=new Set(all.filter(t=>new Date(t[0][2]).getFullYear()===year).map(t=>new Date(t[0][2]).getMonth()));
+ $('msg').textContent=(month<0?`${year}: trips found in ${have.size} of 12 months`:`${M[month]} ${year}`)+'. Distances are estimates.';
+ $('s').max=T.length-1;$('s').value=T.length-1;
+ $('when').textContent=month<0?'All of '+year:M[month]+' '+year;$('info').textContent='Drag the slider to replay trip by trip.';
+ map.invalidateSize();map.fitBounds(L.featureGroup(lines).getBounds(),{padding:[24,24],maxZoom:15})}
+
+function show(follow){
+ const n=+$('s').value;
+ lines.forEach((l,i)=>{if(i>n)l.remove();else{l.addTo(map);l.setStyle(i===n?{color:'#fff',weight:5,opacity:1}:{color:'#ffb000',weight:3,opacity:.6})}});
+ lines[n].bringToFront();
+ if(follow)map.fitBounds(lines[n].getBounds(),{padding:[40,40],maxZoom:14});
+ $('when').textContent=fmt(T[n][0][2]);$('info').textContent=`Trip ${n+1} of ${T.length}, about ${len(T[n]).toFixed(1)} km`}
+
+$('file').onchange=async e=>{
+ const files=[...e.target.files];if(!files.length)return;stop();$('msg').textContent='Reading…';
+ const docs=[],bad=[];
+ for(const f of files){try{docs.push(JSON.parse(await f.text()))}catch{bad.push(f.name)}}
+ e.target.value='';
+ let found=[];try{found=build(docs)}catch{}
+ if(!found.length){$('msg').textContent='No trips found. Choose the Timeline export from your phone.';return}
+ if(!window.L){$('msg').textContent='The map library did not load. Check your internet and reload.';return}
+ all=found;$('start').hidden=true;$('data').hidden=false;if(!map)setupMap();
+ const years=[...new Set(all.map(t=>new Date(t[0][2]).getFullYear()))].sort((a,b)=>b-a);
+ $('year').innerHTML=years.map(y=>`<option>${y}</option>`).join('');$('year').hidden=false;
+ $('year').value=years.includes(2026)?2026:years[0];
+ pickYear();if(bad.length)$('msg').textContent+=' Could not read: '+bad.join(', ')};
+$('year').onchange=pickYear;
+$('s').oninput=()=>{stop();show(true)};
+$('play').onclick=()=>{if(timer)return stop();if(+$('s').value===+$('s').max)$('s').value=0;
+ map.fitBounds(L.featureGroup(lines).getBounds(),{padding:[24,24],maxZoom:15});show();$('play').textContent='Pause';
+ timer=setInterval(()=>{if(+$('s').value>=+$('s').max)return stop();$('s').value=+$('s').value+1;show()},Math.max(40,Math.min(600,20000/T.length)))};
+
+/* ---------- video ---------- */
+const W=540,H=960; /* drawn at 2x into 1080x1920 */
+const merc=p=>{const s=Math.sin(Math.max(-85,Math.min(85,p[0]))*Math.PI/180);return[(p[1]+180)/360,.5-Math.log((1+s)/(1-s))/(4*Math.PI)]};
+function camera(trips){
+ let a=1,b=1,c=0,d=0;for(const t of trips)for(const p of t.m){a=Math.min(a,p[0]);b=Math.min(b,p[1]);c=Math.max(c,p[0]);d=Math.max(d,p[1])}
+ const z=Math.min(15,Math.log2(Math.min(440/((c-a)*256||1e-9),600/((d-b)*256||1e-9))));
+ return{x:(a+c)/2,y:(b+d)/2,z}}
+function trim(t){ /* cut 300 m off both ends, even on two-point trips */
+ if(!$('hide').checked)return t;
+ const total=len(t);if(total<=.6)return[];
+ const along=d=>{for(let i=1;i<t.length;i++){const a=t[i-1],b=t[i],l=km(a,b);
+  if(d<=l){const u=l?d/l:0;return[a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u]}d-=l}return t[t.length-1]};
+ let run=0;const mid=t.filter((p,i)=>{if(i)run+=km(t[i-1],p);return run>.3&&run<total-.3&&km(p,t[0])>.3&&km(p,t[t.length-1])>.3});
+ return[along(.3),...mid,along(total-.3)]}
+const tiles=new Map();
+function tilesFor(c){
+ const z=Math.max(0,Math.min(16,Math.floor(c.z))),n=2**z,size=256*2**(c.z-z),out=[];
+ const ox=c.x*n*size-W/2,oy=c.y*n*size-H/2;
+ for(let x=Math.floor(ox/size);x*size<ox+W;x++)for(let y=Math.floor(oy/size);y*size<oy+H;y++)
+  if(y>=0&&y<n)out.push({key:`${z}/${y}/${((x%n)+n)%n}`,x:x*size-ox,y:y*size-oy,size});
+ return out}
+const loadTile=key=>new Promise(res=>{const i=new Image();i.crossOrigin='anonymous';
+ const done=ok=>{clearTimeout(to);tiles.set(key,ok?i:null);res()},to=setTimeout(done,8000,false);
+ i.onload=()=>done(true);i.onerror=()=>done(false);
+ i.src='https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/'+key});
+
+function plan(){
+ const list=T.map(t=>({m:trim(t).map(merc),km:len(t),month:new Date(t[0][2]).getMonth()}));
+ list.forEach(t=>{if(t.m.length<2)t.m=[]});
+ if(!list.some(t=>t.m.length))return null;
+ const groups=[];for(const t of list){let g=groups[groups.length-1];if(!g||g.month!==t.month)groups.push(g={month:t.month,trips:[]});g.trips.push(t)}
+ const whole=camera(list),each=Math.max(1.8,Math.min(5,24/groups.length));
+ let at=2;for(const g of groups){g.from=at;at+=each;g.to=at;g.cam=g.trips.some(t=>t.m.length)?camera(g.trips):whole}
+ return{list,groups,whole,end:at,length:at+4}}
+const ease=u=>u<.5?2*u*u:1-2*(1-u)*(1-u),clamp=u=>Math.max(0,Math.min(1,u));
+const mix=(a,b,u)=>({x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,z:a.z+(b.z-a.z)*u});
+function camAt(P,s){
+ const G=P.groups;
+ if(s>=P.end)return mix(G[G.length-1].cam,P.whole,ease(clamp((s-P.end)/1.5)));
+ const i=G.findIndex(g=>s<g.to),g=G[Math.max(i,0)],prev=i>0?G[i-1].cam:P.whole;
+ if(s<2)return mix(P.whole,G[0].cam,ease(clamp(s-1)));
+ return i>0?mix(prev,g.cam,ease(clamp((s-g.from)/.8))):g.cam}
+
+function draw(ctx,P,s){
+ const c=camAt(P,s),k=256*2**c.z;
+ ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#111416';ctx.fillRect(0,0,W,H);
+ for(const t of tilesFor(c)){const i=tiles.get(t.key);if(i)ctx.drawImage(i,t.x,t.y,t.size+.5,t.size+.5)}
+ const at=p=>[(p[0]-c.x)*k+W/2,(p[1]-c.y)*k+H/2];
+ const stroke=(m,u,color,w)=>{ctx.beginPath();const n=(m.length-1)*u,f=Math.floor(n);let q=at(m[0]);ctx.moveTo(...q);
+  for(let i=1;i<=f;i++){q=at(m[i]);ctx.lineTo(...q)}
+  if(f<m.length-1){const a=at(m[f]),b=at(m[f+1]);q=[a[0]+(b[0]-a[0])*(n-f),a[1]+(b[1]-a[1])*(n-f)];ctx.lineTo(...q)}
+  ctx.strokeStyle=color;ctx.lineWidth=w;ctx.lineJoin=ctx.lineCap='round';ctx.stroke();return q};
+ let dist=0,count=0,head=null,label=String(year);
+ for(const g of P.groups){
+  const u=clamp((s-g.from)/(g.to-g.from))*g.trips.length;
+  g.trips.forEach((t,i)=>{const v=clamp(u-i);if(!v)return;
+   dist+=t.km*v;count++;if(!t.m.length)return;
+   stroke(t.m,v,'rgba(255,176,0,.75)',2.5);
+   if(v<1){stroke(t.m,v,'rgba(255,176,0,.3)',11);head=stroke(t.m,v,'#fff',3.5)}});
+  if(s>=g.from&&s<P.end)label=M[g.month].toUpperCase()}
+ if(head){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(...head,6,0,7);ctx.fill()}
+ const text=(str,y,size,color='#eef0ea')=>{ctx.font=`700 ${size}px 'Barlow Condensed','Arial Narrow',sans-serif`;ctx.textAlign='center';
+  ctx.lineWidth=5;ctx.strokeStyle='#111416';ctx.strokeText(str,W/2,y);ctx.fillStyle=color;ctx.fillText(str,W/2,y)};
+ if(s<2){text('MY '+(month<0?year:M[month].toUpperCase()+' '+year),100,64);text('IN TRACKS',160,64,'#ffb000')}
+ else if(s<P.end){text(label,110,84);text(String(year),148,28,'#98a3a6')}
+ else{text((month<0?'':M[month].toUpperCase()+' ')+year,110,72);text(`${count} trips on ${days(T)} days`,150,28,'#98a3a6')}
+ if(s>=2){text(num(dist)+' km',872,78,'#ffb000')}
+ ctx.font='13px sans-serif';ctx.textAlign='right';ctx.fillStyle='#98a3a6';ctx.fillText('Tiles © Esri',W-10,H-10)}
+
+let job=0,url='',rec;
+$('make').onclick=async()=>{
+ stop();const mine=++job,cv=$('cv'),ctx=cv.getContext('2d');
+ const type=window.MediaRecorder&&cv.captureStream&&['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+ $('vid').hidden=$('save').hidden=$('share').hidden=true;cv.hidden=false;$('dlg').showModal();
+ const say=t=>$('vmsg').textContent=t;
+ if(!type)return say('This browser cannot record video. Try the latest Chrome or Safari.');
+ const P=plan();if(!P)return say('Nothing is left after trimming. Untick the trim box and try again.');
+ say('Loading map…');
+ const keys=new Set();for(let s=0;s<=P.length;s+=1/30)for(const t of tilesFor(camAt(P,s)))keys.add(t.key);
+ const need=[...keys].filter(k=>!tiles.get(k));
+ for(let i=0;i<need.length;i+=12){await Promise.all(need.slice(i,i+12).map(loadTile));if(mine!==job)return;say(`Loading map… ${Math.round(Math.min(1,(i+12)/need.length)*100)}%`)}
+ const missing=[...keys].filter(k=>!tiles.get(k)).length;
+ await document.fonts.load("700 40px 'Barlow Condensed'").catch(()=>{});if(mine!==job)return;
+ draw(ctx,P,0);
+ const chunks=[];let broken=false;
+ rec=new MediaRecorder(cv.captureStream(30),{mimeType:type,videoBitsPerSecond:8e6});
+ rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+ const hidden=()=>{if(document.hidden){broken=true;rec.state!=='inactive'&&rec.stop()}};
+ document.addEventListener('visibilitychange',hidden);
+ rec.onstop=()=>{document.removeEventListener('visibilitychange',hidden);if(mine!==job)return;
+  if(broken)return say('Recording stopped because the screen or tab changed. Close and try again.');
+  const mp4=type.includes('mp4'),name=`my-${year}-tracks.${mp4?'mp4':'webm'}`,blob=new Blob(chunks,{type:type.split(';')[0]});
+  URL.revokeObjectURL(url);url=URL.createObjectURL(blob);
+  cv.hidden=true;$('vid').hidden=false;$('vid').src=url;$('save').hidden=false;$('save').href=url;$('save').download=name;
+  const file=new File([blob],name,{type:blob.type});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){$('share').hidden=false;$('share').onclick=()=>navigator.share({files:[file]}).catch(()=>{})}
+  say('Video ready.'+(mp4?'':' This browser saves WebM; some apps need MP4.')+(missing?' Some map tiles did not load.':''))};
+ rec.start(1000);let t0;
+ const tick=now=>{if(mine!==job||rec.state==='inactive')return;t0=t0||now;const s=(now-t0)/1000;
+  draw(ctx,P,Math.min(s,P.length));say(`Recording ${Math.round(Math.min(1,s/P.length)*100)}%. Keep this screen open.`);
+  if(s<P.length)requestAnimationFrame(tick);else rec.stop()};
+ requestAnimationFrame(tick)};
+const cancel=()=>{job++;if(rec&&rec.state!=='inactive')rec.stop();$('vid').pause()};
+$('close').onclick=()=>$('dlg').close();$('dlg').addEventListener('close',cancel);
+</script></body></html>
